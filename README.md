@@ -1,9 +1,10 @@
 # Microsoft 365 connector for KIAgent
 
 Indexes your Outlook mail and calendars (Microsoft 365 / Outlook.com) into
-your local KIAgent digital memory via the Microsoft Graph API: each
+your local [KIAgent](https://localkiagent.com/) digital memory via the Microsoft Graph API: each
 conversation becomes one searchable email thread document and each calendar
 occurrence one `calendar.event` document, kept in sync automatically.
+[Connect KIAgent to Claude or ChatGPT](https://localkiagent.com/connect).
 
 ## Install
 
