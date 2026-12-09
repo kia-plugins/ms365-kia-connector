@@ -99,6 +99,9 @@ export async function* sync(
     ...(deletions.length ? { deletions } : {}),
     cursor: cur,
     ...(backfill && cur.total !== undefined ? { estimateTotal: cur.total } : {}),
+    // A backfill here always emits every conversation again (a first import,
+    // or a re-enumeration), so its progress counts from zero.
+    ...(backfill ? { recount: true as const } : {}),
   });
 
   /** Fetch + gate every queued conversation. `force` yields once even when

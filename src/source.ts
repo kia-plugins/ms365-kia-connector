@@ -210,6 +210,11 @@ export function createMs365Source(
     cadence: { every: '15m' },
     folderScope: true,
     compose: 'email',
+    // reconcile lists the conversations of the tracked folders and pull
+    // indexes the same ones, so core can notice mail that is listed and not
+    // indexed. Two kinds are listed and never indexed, both few: threads that
+    // hold only drafts, and Email Kia's own threads.
+    listsEveryItem: true,
   };
 
   return {
