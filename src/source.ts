@@ -63,6 +63,7 @@ import { sync } from './sync';
 import { EMAIL_THREAD_DOCUMENT_TYPE, toDocument, type Ms365ThreadItem } from './to-document';
 import { configuredRoots, NEW_ACCOUNT_DEFAULTS, resolveScope, wellKnownRoots } from './scope';
 import { listConversationIds } from './membership';
+import type { CalCursor } from './calendar/cursor';
 import { calendarToDocument } from './calendar/document';
 import { listCalendars } from './calendar/graph';
 import { calendarRefs } from './calendar/reconcile';
@@ -149,6 +150,16 @@ function loadCursor(stored: unknown): Ms365Cursor | null {
   const c = stored as Ms365Cursor | LegacyMs365Cursor | null;
   return c !== null && 'v' in c && c.rescan === RESCAN ? c : null;
 }
+
+/** The cursor a first enumeration (or a re-enumeration) starts from. */
+const freshCursor = (): Ms365Cursor => ({
+  v: 2,
+  phase: 'enumerate',
+  folders: {},
+  pending: [],
+  retry: [],
+  rescan: RESCAN,
+});
 
 const JUNK_SUFFIX = ' (may contain phishing)';
 const MANAGE_NOTE = 'Mail outside the selected folders will be removed from the index';
@@ -249,19 +260,12 @@ export function createMs365Source(
         session.log('warn', m),
       );
       const migrated = loadCursor(cursor);
-      const start = rescope(
-        migrated ?? {
-          v: 2,
-          phase: 'enumerate',
-          folders: {},
-          pending: [],
-          retry: [],
-          rescan: RESCAN,
-        },
-        scope.tracked,
-      );
+      const start = rescope(migrated ?? freshCursor(), scope.tracked);
       const tenantKind = tenantKindOf(session);
-      const priorCal = migrated?.calendar;
+      // A re-enumeration restarts the mail half only: the calendar half of a
+      // cursor from an older generation is kept, or its window would restart
+      // at today and reconcile would archive the events before it.
+      const priorCal = migrated?.calendar ?? (cursor as { calendar?: CalCursor } | null)?.calendar;
       let last: Ms365Cursor = { ...start, calendar: priorCal };
       let phase: 'backfill' | 'live' = 'live';
       // Stamp the account's own address on every thread: reply targets
@@ -445,7 +449,12 @@ export function createMs365Source(
       const calendarRoots = pickedCals.map((n) => ({ id: n.id, name: n.name }));
       const keepCal = new Set(calendarRoots.map((r) => r.id));
       const calConfig = allCals.length ? { calendarRoots } : {};
-      const migrated = loadCursor(session.account.cursor);
+      // A cursor from an older generation restarts the mail half but keeps
+      // its calendar half (see pull): returning no cursor here would reset
+      // the calendar's start and let reconcile archive the events before it.
+      const staleCal = (session.account.cursor as { calendar?: CalCursor } | null)?.calendar;
+      const migrated =
+        loadCursor(session.account.cursor) ?? (staleCal ? { ...freshCursor(), calendar: staleCal } : null);
       const cursor = migrated && rescope(migrated, next);
       return {
         config: { ...config, folderRoots, ...calConfig },

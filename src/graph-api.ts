@@ -6,7 +6,7 @@
  * `GraphClient` (host `net.fetch`) instead of the legacy positional
  * `graphFetch(url, getToken)` function.
  */
-import { GraphApiError, GraphClient } from './graph-client';
+import { GraphApiError, GraphClient, isFolderGone } from './graph-client';
 import type { GraphAttachment, GraphMessage } from './parser';
 
 /** Public, well-known Microsoft Graph v1.0 base URL — not a credential. */
@@ -21,14 +21,24 @@ export const GRAPH_BASE = 'https://graph.microsoft.com/v1.0';
 
 /** Per-folder paging state: either we still need to fetch `next` (a
  *  nextLink URL produced by Graph), or we have a final `delta` URL that
- *  becomes the starting point for live delta polling. */
-export type FolderState = { next: string } | { delta: string };
+ *  becomes the starting point for live delta polling. `seen` counts the
+ *  messages the first read's pages listed so far, for the completeness
+ *  check before the folder goes live (sync.ts). */
+export type FolderState = { next: string; seen?: number } | { delta: string };
 
 export const SELECT_FIELDS = 'id,conversationId,parentFolderId,isDraft';
 
+/** Messages per delta page. Asked for with a `Prefer` header on EVERY delta
+ *  request: the size does not travel in the next/delta links. Never `$top`:
+ *  on a message delta Graph reads it as a limit on the whole first round —
+ *  it listed 100 messages a folder and called the folder done, so mail from
+ *  before an account was connected was never indexed. */
+export const DELTA_PAGE_SIZE = 100;
+export const DELTA_HEADERS = { prefer: `odata.maxpagesize=${DELTA_PAGE_SIZE}` };
+
 /** `folder` is a Graph folder id (or a well-known name). */
 export function initialDeltaUrl(folder: string): string {
-  return `${GRAPH_BASE}/me/mailFolders/${encodeURIComponent(folder)}/messages/delta?$select=${SELECT_FIELDS}&$top=100`;
+  return `${GRAPH_BASE}/me/mailFolders/${encodeURIComponent(folder)}/messages/delta?$select=${SELECT_FIELDS}`;
 }
 
 export function primeDeltaUrl(folder: string, sinceIso: string): string {
@@ -36,8 +46,7 @@ export function primeDeltaUrl(folder: string, sinceIso: string): string {
   return (
     `${GRAPH_BASE}/me/mailFolders/${encodeURIComponent(folder)}/messages/delta` +
     `?$select=${SELECT_FIELDS}` +
-    `&$filter=${encodeURIComponent(filter)}` +
-    `&$top=100`
+    `&$filter=${encodeURIComponent(filter)}`
   );
 }
 
@@ -66,7 +75,9 @@ export async function walkGraphDelta<T>(
   let url: string | undefined = startUrl;
   while (url) {
     if (signal?.aborted) return undefined;
-    const page: GraphDeltaPage<T> = await client.request<GraphDeltaPage<T>>(url);
+    const page: GraphDeltaPage<T> = await client.request<GraphDeltaPage<T>>(url, {
+      extraHeaders: DELTA_HEADERS,
+    });
     await onPage(page);
     if (page['@odata.deltaLink']) return page['@odata.deltaLink'];
     url = page['@odata.nextLink'];
@@ -89,6 +100,20 @@ export interface Ms365DeltaMessage {
 export function accumulate(page: GraphDeltaPage<Ms365DeltaMessage>, into: Set<string>): void {
   for (const m of page.value) {
     if (m.conversationId) into.add(m.conversationId);
+  }
+}
+
+/** How many messages a folder holds, by Graph's own count; `null` when the
+ *  folder no longer exists. Any other error propagates. */
+export async function folderMessageTotal(client: GraphClient, folder: string): Promise<number | null> {
+  try {
+    const r = await client.request<{ totalItemCount?: number }>(
+      `${GRAPH_BASE}/me/mailFolders/${encodeURIComponent(folder)}?$select=totalItemCount`,
+    );
+    return typeof r?.totalItemCount === 'number' ? r.totalItemCount : null;
+  } catch (e) {
+    if (isFolderGone(e)) return null;
+    throw e;
   }
 }
 

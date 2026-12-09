@@ -133,7 +133,7 @@ describe('backfill: enumerate + ingest', () => {
       rescan: RESCAN,
       phase: 'enumerate',
       folders: {
-        'INBOX-ID': { next: 'https://graph.microsoft.com/v1.0/inbox-p2' },
+        'INBOX-ID': { next: 'https://graph.microsoft.com/v1.0/inbox-p2', seen: 1 },
         'SENT-ID': { next: SENT_START },
       },
       pending: ['C1'],

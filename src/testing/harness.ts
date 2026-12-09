@@ -73,6 +73,10 @@ export interface GraphWorld {
    *  conversationId` (one page, or explicit pages). A folder absent here
    *  throws (fails the test loudly). */
   folderMessages?: Record<string, string[] | string[][]>;
+  /** folderId → Graph's `totalItemCount` for it, read by the completeness
+   *  check at the end of a folder's first read. A folder absent here
+   *  answers 404 (folder gone), which skips the check. */
+  folderTotals?: Record<string, number>;
   /** `/me/calendars` (one page). Omitted → `{ value: [] }`, so a mail-only
    *  world pulls no calendar. */
   calendars?: unknown;
@@ -141,6 +145,12 @@ export function graphFetch(world: GraphWorld = {}): {
     }
     const named = /^\/v1\.0\/me\/mailFolders\/([^/]+)$/.exec(p);
     if (named) {
+      if (url.searchParams.get('$select') === 'totalItemCount') {
+        const total = world.folderTotals?.[decodeURIComponent(named[1])];
+        return total === undefined
+          ? jsonRes(404, { error: { code: 'ErrorFolderNotFound' } })
+          : jsonRes(200, { totalItemCount: total });
+      }
       const hit = folders.wellKnown?.[decodeURIComponent(named[1])];
       return hit
         ? jsonRes(200, hit)

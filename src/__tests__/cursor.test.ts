@@ -14,7 +14,7 @@ describe('rescope', () => {
     expect(out.folders).toEqual({
       KEEP: { delta: 'DK' },
       'NEW/1': {
-        next: 'https://graph.microsoft.com/v1.0/me/mailFolders/NEW%2F1/messages/delta?$select=id,conversationId,parentFolderId,isDraft&$top=100',
+        next: 'https://graph.microsoft.com/v1.0/me/mailFolders/NEW%2F1/messages/delta?$select=id,conversationId,parentFolderId,isDraft',
       },
     });
     expect(out.pending).toEqual(['c1']);

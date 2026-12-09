@@ -1,3 +1,4 @@
+import { initialDeltaUrl } from '../graph-api';
 import type {
   FolderNode,
   FolderPickerSpec,
@@ -197,6 +198,20 @@ describe('manageFolders', () => {
       })
     ).run();
     expect(up.cursor).toBeNull();
+  });
+
+  it('a cursor from an older generation restarts mail but keeps its calendar half through a Save', async () => {
+    const calendar = { since: '2025-10-01T00:00:00.000Z', cals: {} };
+    const up = await (
+      await manage({
+        pick: ['INBOX-ID'],
+        folderRoots: [INBOX],
+        cursor: { v: 2, rescan: 3, phase: 'live', folders: { 'INBOX-ID': { delta: 'OLD' } }, pending: [], retry: [], calendar },
+      })
+    ).run();
+    expect(up.cursor).toMatchObject({ rescan: 4, phase: 'enumerate', calendar });
+    // The old link was built with $top and is not carried over.
+    expect(up.cursor!.folders['INBOX-ID']).toEqual({ next: initialDeltaUrl('INBOX-ID') });
   });
 
   it('a null cursor stays null', async () => {

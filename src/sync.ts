@@ -20,7 +20,9 @@ import type { Batch, ExternalRef, Session } from '@kiagent/connector-sdk';
 import type { Ms365Cursor, RetryEntry } from './cursor';
 import {
   accumulate,
+  DELTA_HEADERS,
   fetchConversationMessages,
+  folderMessageTotal,
   primeDeltaUrl,
   walkGraphDelta,
   type FolderState,
@@ -28,6 +30,7 @@ import {
   type Ms365DeltaMessage,
 } from './graph-api';
 import { GraphClient, isAuthError, isSyncStateExpired } from './graph-client';
+import { listConversationIds } from './membership';
 import type { GraphMessage } from './parser';
 import type { ResolvedScope } from './scope';
 import { EMAIL_THREAD_DOCUMENT_TYPE, type Ms365ThreadItem } from './to-document';
@@ -43,6 +46,12 @@ const RETRY_WARN_SIZE = 1000;
 /** How far back a re-primed delta window looks once a folder's deltaLink
  *  expires (410 syncStateNotFound) — verbatim from legacy `ms365/delta.ts`. */
 const REPRIME_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
+
+/** A first read is short when the delta round listed fewer messages than
+ *  the folder holds by more than this slack (mail moves while we read). */
+export function isShort(seen: number, total: number): boolean {
+  return total - seen > Math.max(10, Math.ceil(total * 0.02));
+}
 
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -164,17 +173,49 @@ export async function* sync(
   for (const [id, state] of Object.entries(cur.folders)) {
     if (!('next' in state)) continue;
     let url: string | undefined = state.next;
+    let seen = state.seen ?? 0;
     while (url) {
       if (session.signal.aborted) return;
       // eslint-disable-next-line no-await-in-loop
-      const page: GraphDeltaPage<Ms365DeltaMessage> = await client.request(url);
+      const page: GraphDeltaPage<Ms365DeltaMessage> = await client.request(url, {
+        extraHeaders: DELTA_HEADERS,
+      });
       accumulate(page, pending);
+      seen += page.value.filter((m) => !m['@removed']).length;
       const deltaLink = page['@odata.deltaLink'];
       const nextLink = page['@odata.nextLink'];
       if (!deltaLink && !nextLink) {
         throw new Error(`ms365: delta enumeration for folder ${id} ended without a nextLink or deltaLink`);
       }
-      const next: FolderState = deltaLink ? { delta: deltaLink } : { next: nextLink! };
+      if (deltaLink) {
+        // Before the folder goes live: did the delta round list what the
+        // folder holds? If not, the plain listing completes it. A failure
+        // here leaves the folder in its last committed `next` state, so the
+        // next pull repeats this page and the check.
+        // eslint-disable-next-line no-await-in-loop
+        const total = await folderMessageTotal(client, id);
+        if (total !== null && isShort(seen, total)) {
+          session.log(
+            'warn',
+            `ms365: folder ${id} delta listed ${seen} of ${total} messages — reading the full folder listing`,
+          );
+          const before = pending.size;
+          try {
+            // eslint-disable-next-line no-await-in-loop
+            for await (const ids of listConversationIds(client, [id], { signal: session.signal })) {
+              for (const c of ids) pending.add(c);
+            }
+          } catch (e) {
+            if (session.signal.aborted) return;
+            throw e;
+          }
+          session.log(
+            'info',
+            `ms365: folder ${id} full listing added ${pending.size - before} conversations`,
+          );
+        }
+      }
+      const next: FolderState = deltaLink ? { delta: deltaLink } : { next: nextLink!, seen };
       cur = { ...cur, folders: { ...cur.folders, [id]: next }, pending: [...pending] };
       url = deltaLink ? undefined : nextLink;
       yield batch([], []);
