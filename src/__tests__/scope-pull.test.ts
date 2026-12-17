@@ -94,6 +94,25 @@ describe('pull over the tracked folder tree', () => {
     expect(last(bs).cursor.pending).toEqual([]);
   });
 
+  it('a conversation whose only tracked message is a draft is a deletion: the listing does not hold it either', async () => {
+    const { batches } = run(
+      {
+        urls: { [`${G}/inbox-d`]: { value: [], '@odata.deltaLink': `${G}/inbox-d2` } },
+        conversations: {
+          CX: [
+            graphMsg({ id: 'm1', conversationId: 'CX', parentFolderId: 'DELETED-ID' }),
+            graphMsg({ id: 'd1', conversationId: 'CX', parentFolderId: 'INBOX-ID', isDraft: true }),
+          ],
+        },
+      },
+      { folderRoots: INBOX_ROOT },
+      live({ 'INBOX-ID': { delta: `${G}/inbox-d` } }, { pending: ['CX'] }),
+    );
+    const bs = await batches;
+    expect(items(bs)).toEqual([]);
+    expect(deletions(bs)).toEqual([{ externalId: 'CX', type: EMAIL_THREAD_DOCUMENT_TYPE }]);
+  });
+
   it('legacy account: a conversation living only in Deleted Items is KEPT (no stamp)', async () => {
     const { batches } = run(
       {

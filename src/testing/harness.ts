@@ -72,7 +72,7 @@ export interface GraphWorld {
    *  manageFolders listing `/me/mailFolders/{id}/messages?$select=
    *  conversationId` (one page, or explicit pages). A folder absent here
    *  throws (fails the test loudly). */
-  folderMessages?: Record<string, string[] | string[][]>;
+  folderMessages?: Record<string, ListedMessage[] | ListedMessage[][]>;
   /** folderId → Graph's `totalItemCount` for it, read by the completeness
    *  check at the end of a folder's first read. A folder absent here
    *  answers 404 (folder gone), which skips the check. */
@@ -89,6 +89,10 @@ export interface GraphWorld {
    *  handy for "fails N times then succeeds" retry fixtures. */
   custom?: (url: URL, count: number) => HostResponse | undefined;
 }
+
+/** One row of a folder's message listing: a conversation id (a sent or
+ *  received message), or the row itself to list a draft. */
+export type ListedMessage = string | { conversationId: string; isDraft: boolean };
 
 export function graphFetch(world: GraphWorld = {}): {
   fetchFn: NetFetch;
@@ -141,7 +145,10 @@ export function graphFetch(world: GraphWorld = {}): {
       const ids = world.folderMessages?.[decodeURIComponent(listed[1])];
       if (ids === undefined) throw new Error(`fake graph: no folderMessages fixture for ${listed[1]}`);
       const page = pageOf(url, ids);
-      return jsonRes(200, { ...page, value: page.value.map((conversationId) => ({ conversationId })) });
+      return jsonRes(200, {
+        ...page,
+        value: page.value.map((m) => (typeof m === 'string' ? { conversationId: m, isDraft: false } : m)),
+      });
     }
     const named = /^\/v1\.0\/me\/mailFolders\/([^/]+)$/.exec(p);
     if (named) {

@@ -60,7 +60,10 @@ type Gated = { item: Ms365ThreadItem } | { deletion: ExternalRef };
 /** The emission gate (spec §3.2). A conversation is emitted only if one of
  *  its messages sits in the retention set — the tracked tree, or for a
  *  legacy account any folder at all — and is otherwise a deletion. A stale
- *  `pending`/`retry` entry therefore can never resurrect excluded mail. */
+ *  `pending`/`retry` entry therefore can never resurrect excluded mail.
+ *  A draft does not hold a conversation in the tracked tree: the listing
+ *  (membership.ts) leaves drafts out, and the two must agree, or reconcile
+ *  would archive what this emits. */
 export function gate(
   conversationId: string,
   messages: GraphMessage[],
@@ -71,7 +74,10 @@ export function gate(
   if (messages.length === 0) return deletion;
   if (scope.legacy) return { item: { conversationId, messages, tenantKind, scopeRootId: null } };
   const covering = new Set(
-    messages.map((m) => scope.tracked.get(m.parentFolderId ?? '')).filter(Boolean),
+    messages
+      .filter((m) => !m.isDraft)
+      .map((m) => scope.tracked.get(m.parentFolderId ?? ''))
+      .filter(Boolean),
   );
   const root = scope.roots.find((r) => covering.has(r.id));
   return root ? { item: { conversationId, messages, tenantKind, scopeRootId: root.id } } : deletion;

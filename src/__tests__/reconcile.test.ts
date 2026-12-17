@@ -55,6 +55,17 @@ describe('reconcile', () => {
     expect(ids(await run())).toContain('C-trash');
   });
 
+  it('a draft does not list its conversation: one that holds only drafts is never indexed', async () => {
+    const { run } = reconcile({
+      ...WORLD,
+      folderMessages: {
+        'INBOX-ID': ['C-inbox', { conversationId: 'C-reply', isDraft: true }, 'C-reply'],
+        'SENT-ID': [{ conversationId: 'C-unsent', isDraft: true }],
+      },
+    });
+    expect(ids(await run())).toEqual(['C-inbox', 'C-reply']);
+  });
+
   it('a discovery failure rejects before anything is yielded', async () => {
     const { run } = reconcile({
       ...WORLD,
