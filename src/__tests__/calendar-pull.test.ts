@@ -38,6 +38,7 @@ test('first pull: default + owned calendars, from 365 days back, cursor fixed', 
 test('later pull: sliding window; a vanished in-window event is a deletion; ageing out is not', async () => {
   const prior = {
     since: new Date(NOW - 365 * DAY).toISOString(),
+    fullAt: new Date(NOW - 3_600_000).toISOString(),
     cals: { C1: { old: '2026-08-01T09:00:00.000Z', gone: '2026-09-20T09:00:00.000Z', kept: '2026-09-25T09:00:00.000Z' } },
   };
   const c = fake({ C1: [ev('kept', '2026-09-25T09:00:00Z')] });
@@ -99,4 +100,41 @@ test('owned means the default calendar owner: a colleague calendar shared with e
   };
   const r = await pullCalendars(c, {}, undefined, NOW);
   expect([...new Set(r.items.map((i) => i.calendar.id))]).toEqual(['D', 'MINE']);
+});
+
+// 2026-12-29 (a user's log): reconcile lists every event since the first
+// pull, but later pulls read 35 days back. 391 older events that were not in
+// the index stayed listed as missing for good.
+describe('events older than the sliding window', () => {
+  const since = '2025-10-01T00:00:00.000Z';
+  const old = ev('old', '2026-02-03T09:00:00Z');
+  /** Answers like Graph: only events inside the asked range. */
+  const ranged = (events: ReturnType<typeof ev>[]) => ({
+    request: async <T,>(url: string): Promise<T> => {
+      if (url.includes('/me/calendars?')) return cals as T;
+      const from = new URL(url).searchParams.get('startDateTime')!;
+      return { value: events.filter((e) => `${e.start.dateTime}Z` >= from) } as T;
+    },
+  });
+  const ids = (r: Awaited<ReturnType<typeof pullCalendars>>) => r.items.map((i) => i.calendarEvent.id);
+
+  test('are read again on the first pull of an account that never had a full re-read', async () => {
+    const r = await pullCalendars(ranged([old]), {}, { since, cals: { C1: {} } }, NOW);
+    expect(ids(r)).toEqual(['old']);
+    expect(r.deletions).toEqual([]);
+    expect(r.cursor).toEqual({ since, cals: { C1: {} }, fullAt: '2026-10-01T00:00:00.000Z' });
+  });
+
+  test('are read again once a day, not on every pull', async () => {
+    const at = (fullAt: string) =>
+      pullCalendars(ranged([old]), {}, { since, cals: { C1: {} }, fullAt }, NOW);
+
+    const soon = await at('2026-09-30T00:00:01.000Z');
+    expect(ids(soon)).toEqual([]);
+    expect(soon.cursor.fullAt).toBe('2026-09-30T00:00:01.000Z');
+
+    const due = await at('2026-09-30T00:00:00.000Z');
+    expect(ids(due)).toEqual(['old']);
+    expect(due.cursor.fullAt).toBe('2026-10-01T00:00:00.000Z');
+  });
 });

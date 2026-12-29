@@ -1,7 +1,7 @@
 import type { ExternalRef } from '@kiagent/connector-sdk';
 import { CAL_DOC_TYPE, calendarExternalId, isLiveEvent } from './document';
 import { listCalendars, listView, type CalClient } from './graph';
-import { DAY, HORIZON_DAYS, SINCE_DAYS, WINDOW_BACK_DAYS, type CalCursor } from './cursor';
+import { DAY, FULL_EVERY_DAYS, HORIZON_DAYS, SINCE_DAYS, WINDOW_BACK_DAYS, type CalCursor } from './cursor';
 import type { CalendarItem, CalMeta, GraphCalendar } from './types';
 
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -45,10 +45,11 @@ export async function pullCalendars(
   const cals = selectedCalendars(config, await listCalendars(c));
   const items: CalendarItem[] = [];
   const deletions: ExternalRef[] = [];
-  const next: CalCursor = { since, cals: {} };
+  const fullDue = !prior?.fullAt || now - Date.parse(prior.fullAt) >= FULL_EVERY_DAYS * DAY;
+  const next: CalCursor = { since, cals: {}, fullAt: fullDue ? iso(now) : prior.fullAt };
   for (const cal of cals) {
     const known = prior?.cals[cal.id];
-    const from = known ? windowStart : since; // a newly selected calendar gets its full history once
+    const from = known && !fullDue ? windowStart : since; // a newly selected calendar gets its full history once
     const events = (await listView(c, cal.id, from, to)).filter(isLiveEvent);
     const seen: Record<string, string> = {};
     for (const e of events) {
